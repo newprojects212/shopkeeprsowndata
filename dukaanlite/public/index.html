@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b5d3b"><title>DukaanLite</title>
+<link rel="stylesheet" href="style.css"></head><body>
+<div id="root"><p style="padding:24px">DukaanLite khul raha hai… Agar na khulay to internet check karein.</p></div>
+<script src="react.production.min.js"></script>
+<script src="react-dom.production.min.js"></script>
+<script src="htm.umd.js"></script>
+<script>
+const {useState,useEffect,useContext,createContext}=React, html=htm.bind(React.createElement);
+
+/* LICENSE: temporary test code. Later replace the body with a Supabase check, e.g.
+   const {data}=await supabase.rpc('verify_license',{p_code:code}); return data===true;
+   A check inside the browser can be bypassed, so use the server before selling. */
+async function verifyLicense(code){ return code.trim().toUpperCase()==='DEMO-UNLOCK-2026'; }
+const License=createContext();
+
+const UNITS={pcs:'Piece',pack:'Pack',box:'Box',kg:'Kilo',grams:'Gram',liter:'Liter',ml:'ML'};
+const item=(id,name,unit,buy,sell,stock)=>({id,name,unit,buy,sell,stock});
+const sample=()=>({
+ items:[item(1,'Cheeni / Sugar','kg',150,170,40),item(2,'Panadol Extra (patta)','pcs',35,45,50),
+  item(3,'Tapal Danedar','pack',420,470,20),item(4,'Dalda Oil','liter',500,550,15),
+  item(5,'Surf Excel','pack',260,300,4),item(6,'Anday / Eggs','pcs',28,33,90),item(7,'Doodh / Milk','ml',190,220,20000)],
+ bills:[],shop:{name:'Meri Dukaan',phone:'0300-0000000',note:'Shukriya! Dobara tashreef laayein.'}});
+
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}};
+/* grams and ml are priced per 1 Kilo / 1 Liter */
+const amt=(price,q,u)=>Math.round(price*q/(u==='grams'||u==='ml'?1000:1)*100)/100;
+const rs=n=>'Rs. '+Math.round(n).toLocaleString('en-PK');
+const qtyText=(q,u)=>u==='kg'&&q<1?Math.round(q*1000)+' g':q+' '+UNITS[u];
+const low=i=>i.stock<=({kg:2,liter:2,grams:2000,ml:2000}[i.unit]??5);
+const round=n=>Math.round(n*1000)/1000;
+
+function Modal({children,close}){return html`<div className="fixed inset-0 z-30 bg-black/60 flex items-center justify-center p-4">
+ <div className="bg-white rounded-2xl p-4 w-full max-w-md max-h-full overflow-auto space-y-3">${children}
+ <button className="w w-full" onClick=${close}>Band Karein</button></div></div>`}
+
+function CodeBox(){const {unlocked,unlock}=useContext(License);const [c,setC]=useState(''),[bad,setBad]=useState(false);
+ if(unlocked)return html`<p className="card font-bold text-green-800">✅ Poora app khula hua hai.</p>`;
+ return html`<div className="space-y-2"><label className="font-bold block">Activation Code
+  <input value=${c} autoCapitalize="characters" onChange=${e=>{setC(e.target.value);setBad(false)}}/></label>
+  <button className="g w-full" onClick=${async()=>setBad(!await unlock(c))}>App Kholein</button>
+  ${bad&&html`<p className="text-red-700">Code sahi nahi. Dobara check karein.</p>`}</div>`}
+
+function Bill({data,set,say,show}){
+ const [q,setQ]=useState(''),[cart,setCart]=useState([]),[disc,setDisc]=useState('');
+ const start=u=>u==='grams'||u==='ml'?250:1;
+ const put=(id,n)=>setCart(c=>c.map(l=>l.id===id?{...l,qty:Math.max(0,round(n))}:l));
+ const add=i=>{setQ('');setCart(c=>c.some(l=>l.id===i.id)?c.map(l=>l.id===i.id?{...l,qty:round(l.qty+start(i.unit))}:l):[...c,{id:i.id,qty:start(i.unit)}])};
+ const lines=cart.map(l=>{const i=data.items.find(x=>x.id===l.id);return i&&{...i,qty:l.qty,total:amt(i.sell,l.qty,i.unit),cost:amt(i.buy,l.qty,i.unit)}}).filter(Boolean);
+ const sub=lines.reduce((s,l)=>s+l.total,0), d=Math.min(Math.max(+disc||0,0),sub);
+ const make=()=>{const bad=lines.find(l=>l.qty<=0||l.qty>l.stock);
+  if(bad)return say(bad.qty<=0?bad.name+': miqdaar likhein.':bad.name+': stock kam hai. Sirf '+qtyText(bad.stock,bad.unit)+' baqi hai.');
+  const bill={id:Date.now(),no:data.bills.length+1,lines,discount:d,total:sub-d,profit:sub-d-lines.reduce((s,l)=>s+l.cost,0)};
+  set({...data,bills:[...data.bills,bill],items:data.items.map(i=>{const l=lines.find(x=>x.id===i.id);return l?{...i,stock:round(i.stock-l.qty)}:i})});
+  setCart([]);setDisc('');show(bill)};
+ const found=data.items.filter(i=>i.name.toLowerCase().includes(q.toLowerCase()));
+ return html`<input placeholder="🔍 Cheez ka naam likhein" value=${q} onChange=${e=>setQ(e.target.value)}/>
+ <h2 className="font-bold">${q?'Mili hui cheezein':'Jaldbazi / Aam Cheezein'}</h2>
+ <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">${(q?found:found.slice(0,9)).map(i=>html`<button key=${i.id} className="w py-2 leading-tight" onClick=${()=>add(i)}>${i.name}<br/><span className="text-base font-normal">${rs(i.sell)} / ${i.unit==='grams'?'Kilo':i.unit==='ml'?'Liter':UNITS[i.unit]}</span></button>`)}</div>
+ ${!found.length&&html`<p>Yeh cheez nahi mili. "Mera Maal" mein shamil karein.</p>`}
+ <h2 className="font-bold text-xl">Bill</h2>
+ ${!lines.length&&html`<p className="card">Upar kisi cheez ko dabayein, woh bill mein aa jayegi.</p>`}
+ ${lines.map(l=>{const u=l.unit,weight=u==='kg'||u==='grams',step=u==='kg'?.05:u==='grams'?50:u==='ml'?50:1;
+  const quick=weight?[[150,'150g'],[250,'250g (Paa-o)'],[500,'500g (Adha Kilo)'],[1000,'1 Kilo']]:(u==='ml'?[100,250,500,1000]:[1,2,5,10]).map(n=>[n,'+'+n]);
+  return html`<div key=${l.id} className="card space-y-2">
+  <div className="flex justify-between gap-2"><b>${l.name}</b><b>${rs(l.total)}</b></div>
+  <div className="flex gap-2 items-center"><button aria-label="Kam karein" className="w text-3xl w-16" onClick=${()=>put(l.id,l.qty-step)}>−</button>
+   <input key=${l.qty} type="number" inputMode="decimal" className="text-center" defaultValue=${l.qty} onBlur=${e=>put(l.id,+e.target.value||0)}/>
+   <span>${UNITS[u]}</span><button aria-label="Zyada karein" className="g text-3xl w-16" onClick=${()=>put(l.id,l.qty+step)}>+</button></div>
+  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">${quick.map(([n,t])=>html`<button key=${t} className="w text-base" onClick=${()=>put(l.id,weight?(u==='kg'?n/1000:n):l.qty+n)}>${t}</button>`)}</div>
+  <button className="text-red-700 underline" onClick=${()=>setCart(cart.filter(x=>x.id!==l.id))}>Hatayein</button></div>`})}
+ ${lines.length>0&&html`<div className="card space-y-2"><label>Riayat / Discount (Rs.)<input type="number" inputMode="numeric" value=${disc} onChange=${e=>setDisc(e.target.value)}/></label>
+  <p className="text-3xl font-extrabold">Total: ${rs(sub-d)}</p><button className="g w-full text-2xl" style=${{minHeight:64}} onClick=${make}>Bill Tayar Karein</button></div>`}`}
+
+function Stock({data,set,say,lock}){const {unlocked}=useContext(License);const [f,setF]=useState(null);
+ const field=(k,label,num)=>html`<label className="block">${label}<input type=${num?'number':'text'} inputMode=${num?'decimal':'text'} value=${f[k]} onChange=${e=>setF({...f,[k]:e.target.value})}/></label>`;
+ const done=()=>{if(!f.name.trim()||!(+f.sell>0))return say('Naam aur bechne ki qeemat zaroor likhein.');
+  const v={...f,name:f.name.trim(),buy:Math.max(+f.buy||0,0),sell:+f.sell,stock:Math.max(+f.stock||0,0),id:f.id||Date.now()};
+  set({...data,items:f.id?data.items.map(i=>i.id===f.id?v:i):[...data.items,v]});setF(null)};
+ const per=f&&(f.unit==='grams'?' (1 Kilo ki)':f.unit==='ml'?' (1 Liter ki)':'');
+ return html`<button className="g w-full" onClick=${()=>!unlocked&&data.items.length>=10?lock():setF({name:'',unit:'pcs',buy:'',sell:'',stock:''})}>+ Nayi Cheez Shamil Karein</button>
+ ${data.items.map(i=>html`<div key=${i.id} className="card flex justify-between items-center gap-2"><div><b>${i.name}</b><div>${rs(i.sell)} · Stock: ${qtyText(i.stock,i.unit)}</div>
+  ${low(i)&&html`<span className="bg-amber-300 rounded px-2 font-bold">⚠ Maal kam hai</span>`}</div><button className="w" onClick=${()=>setF(i)}>Badlein</button></div>`)}
+ ${f&&html`<${Modal} close=${()=>setF(null)}>${field('name','Cheez ka naam')}
+  <label className="block">Naap<select value=${f.unit} onChange=${e=>setF({...f,unit:e.target.value})}>${Object.entries(UNITS).map(([k,v])=>html`<option key=${k} value=${k}>${v}</option>`)}</select></label>
+  ${field('buy','Kharidari ki qeemat'+per,1)}${field('sell','Bechne ki qeemat'+per,1)}${field('stock','Stock kitna hai ('+UNITS[f.unit]+')',1)}
+  <button className="g w-full" onClick=${done}>Mehfooz Karein</button><//>`}`}
+
+function Today({data,show}){const t=data.bills.filter(b=>new Date(b.id).toDateString()===new Date().toDateString());
+ const sum=k=>t.reduce((s,b)=>s+b[k],0);
+ return html`${[['Aaj Ki Bikri',rs(sum('total'))],['Aaj Ka Munafa',rs(sum('profit'))],['Total Bills',t.length]].map(([a,b])=>html`<div key=${a} className="g rounded-2xl p-4">${a}<div className="text-4xl font-extrabold">${b}</div></div>`)}
+ ${!t.length&&html`<p className="card">Aaj abhi koi bill nahi bana.</p>`}
+ ${[...t].reverse().map(b=>html`<button key=${b.id} className="w w-full flex justify-between items-center" onClick=${()=>show(b)}><span>Bill #${b.no}, ${new Date(b.id).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</span><span>${rs(b.total)}</span></button>`)}`}
+
+function Shop({data,set,say,lock,ask}){const {unlocked}=useContext(License);
+ const backup=()=>{if(!unlocked)return lock();const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
+  a.download='dukaanlite-record-'+new Date().toISOString().slice(0,10)+'.json';a.click();
+  say('Aapka sara data aik file mein save ho gaya hai. Ise sambhal kar rakhein.')};
+ const restore=async e=>{const file=e.target.files[0];e.target.value='';if(!file)return;
+  try{const d=JSON.parse(await file.text());if(!Array.isArray(d.items)||!Array.isArray(d.bills)||!d.shop)throw 0;
+   ask('Maujooda record ki jagah purana record aa jayega. Theek hai?',()=>set(d))}catch(x){say('Yeh file DukaanLite ka record nahi hai.')}};
+ return html`${[['name','Dukaan ka Naam'],['phone','Phone Number'],['note','Receipt Note']].map(([k,l])=>html`<label key=${k} className="block">${l} ${!unlocked&&'🔒'}
+  <input value=${data.shop[k]} readOnly=${!unlocked} onClick=${()=>!unlocked&&lock()} onChange=${e=>set({...data,shop:{...data.shop,[k]:e.target.value}})}/></label>`)}
+ <button className="g w-full" onClick=${backup}>Apna Record Save Karein ${!unlocked&&'🔒'}</button>
+ ${unlocked?html`<label className="w rounded-xl p-3 block text-center font-bold">Purana Record Kholein<input type="file" accept=".json" className="sr-only" onChange=${restore}/></label>`
+  :html`<button className="w w-full" onClick=${lock}>Purana Record Kholein 🔒</button>`}
+ <${CodeBox}/>
+ <button className="w w-full" onClick=${()=>ask('Sab cheezein aur bills mit kar sample data aa jayega. Theek hai?',()=>set(sample()))}>Demo Dobara Shuru Karein</button>`}
+
+const TABS=[['🧾','Bill Banayein',Bill],['📦','Mera Maal',Stock],['📊','Aaj Ka Hisaab',Today],['🏪','Dukaan & Code',Shop]];
+function App(){
+ const [data,set]=useState(()=>load('dukaan-data',null)||sample());
+ const [unlocked,setU]=useState(()=>load('dukaan-unlocked',false));
+ const [tab,setTab]=useState(0),[pop,setPop]=useState(null),[ok,setOk]=useState(true);
+ useEffect(()=>setOk(save('dukaan-data',data)),[data]);
+ const unlock=async c=>{const r=await verifyLicense(c);if(r){setU(true);save('dukaan-unlocked',true)}return r};
+ const close=()=>setPop(null), say=msg=>setPop({msg}), lock=()=>setPop({lock:true}),
+  ask=(msg,yes)=>setPop({msg,yes}), show=bill=>setPop({bill});
+ const b=pop&&pop.bill;
+ return html`<${License.Provider} value=${{unlocked,unlock}}>
+ <header className="g p-4 text-2xl font-extrabold">${data.shop.name}<span className="block text-base font-normal">DukaanLite${unlocked?'':' (Demo)'}</span></header>
+ ${!ok&&html`<p className="bg-red-700 text-white p-3">Record save nahi ho raha. Phone mein jagah check karein aur private tab band karein.</p>`}
+ <main className="max-w-2xl mx-auto p-3 pb-32 space-y-3">${TABS.map(([,n,C],i)=>html`<div key=${n} className=${i===tab?'space-y-3':'hidden'}><${C} ...${{data,set,say,lock,ask,show}}/></div>`)}</main>
+ <nav className="fixed bottom-0 inset-x-0 z-20 bg-white border-t-2 grid grid-cols-4 gap-1 p-1" style=${{paddingBottom:'env(safe-area-inset-bottom)'}}>
+  ${TABS.map(([icon,n],i)=>html`<button key=${n} className=${'text-sm leading-tight py-2 '+(i===tab?'g':'')} onClick=${()=>setTab(i)}><span className="text-2xl block">${icon}</span>${n}</button>`)}</nav>
+ ${pop&&html`<${Modal} close=${close}>
+  ${pop.lock&&html`<p className="font-bold">Yeh hissa abhi Demo mein band hai. Poora istemal shuru karne ke liye admin se rabta karein.</p><${CodeBox}/>`}
+  ${pop.msg&&html`<p className="font-bold">${pop.msg}</p>`}
+  ${pop.yes&&html`<button className="g w-full" onClick=${()=>{pop.yes();close()}}>Haan</button>`}
+  ${b&&html`<div className="text-center"><b className="text-2xl">${data.shop.name}</b><br/>${data.shop.phone}<br/>Bill #${b.no}, ${new Date(b.id).toLocaleString()}</div>
+   ${b.lines.map(l=>html`<div key=${l.id} className="flex justify-between border-b gap-2"><span>${l.name} (${qtyText(l.qty,l.unit)})</span><span>${rs(l.total)}</span></div>`)}
+   ${b.discount>0&&html`<p>Riayat: ${rs(b.discount)}</p>`}<p className="text-3xl font-extrabold">Total: ${rs(b.total)}</p><p className="text-center">${data.shop.note}</p>`}
+ <//>`}<//>`}
+ReactDOM.createRoot(document.getElementById('root')).render(html`<${App}/>`);
+</script></body></html>
