@@ -11,6 +11,7 @@
 <script>
 const {useState,useEffect,useContext,createContext}=React, html=htm.bind(React.createElement);
 
+window.__ip=null;addEventListener('beforeinstallprompt',e=>{e.preventDefault();window.__ip=e;dispatchEvent(new Event('ipready'))});
 const FULL_VERSION=true; /* true = everything unlocked; false = demo with locks */
 /* LICENSE: temporary test code. Later replace the body with a Supabase check, e.g.
    const {data}=await supabase.rpc('verify_license',{p_code:code}); return data===true;
@@ -151,6 +152,9 @@ function App(){
  const mark=()=>{const t=Date.now();setLb(t);save('dukaan-lastbackup',t)};
  useEffect(()=>{try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}},[]);
  const stale=unlocked&&data.bills.length>0&&Date.now()-lb>7*864e5;
+ const [inst,setInst]=useState(()=>window.__ip||null);
+ useEffect(()=>{const f=()=>setInst(window.__ip),g=()=>setInst(null);addEventListener('ipready',f);addEventListener('appinstalled',g);return()=>{removeEventListener('ipready',f);removeEventListener('appinstalled',g)}},[]);
+ const doInstall=async()=>{try{inst.prompt();await inst.userChoice}catch(e){}setInst(null);window.__ip=null};
  useEffect(()=>setOk(save('dukaan-data',data)),[data]);
  const unlock=async c=>{const r=await verifyLicense(c);if(r){setU(true);save('dukaan-unlocked',true)}return r};
  const close=()=>setPop(null), say=msg=>setPop({msg}), lock=()=>setPop({lock:true}),
@@ -159,6 +163,7 @@ function App(){
  return html`<${License.Provider} value=${{unlocked,unlock}}>
  <header className="g p-4 text-2xl font-extrabold">${data.shop.name}<span className="block text-base font-normal">DukaanLite${unlocked?'':' (Demo)'}</span></header>
  ${!ok&&html`<p className="bg-red-700 text-white p-3">Record save nahi ho raha. Phone mein jagah check karein aur private tab band karein.</p>`}
+ ${inst&&html`<button className="g w-full font-bold p-3" style=${{borderRadius:0}} onClick=${doInstall}>📲 Phone mein App Install Karein</button>`}
  ${stale&&html`<button className="w-full bg-amber-300 p-3 text-left font-bold" style=${{borderRadius:0}} onClick=${()=>setTab(3)}>⚠ Apna record abhi save nahi kiya. Yahan dabayein.</button>`}
  <main className="max-w-2xl mx-auto p-3 pb-32 space-y-3">${TABS.map(([,n,C],i)=>html`<div key=${n} className=${i===tab?'space-y-3':'hidden'}><${C} ...${{data,set,say,lock,ask,show,rep,lb,mark}}/></div>`)}</main>
  <nav className="fixed bottom-0 inset-x-0 z-20 bg-white border-t-2 grid grid-cols-4 gap-1 p-1" style=${{paddingBottom:'env(safe-area-inset-bottom)'}}>
