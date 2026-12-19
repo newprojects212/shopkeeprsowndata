@@ -1,15 +1,17 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0b5d3b"><title>DukaanLite</title>
+<meta name="theme-color" content="#0b5d3b"><title>DukaanLite</title><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="style.css"></head><body>
 <div id="root"><p style="padding:24px">DukaanLite khul raha hai… Agar na khulay to internet check karein.</p></div>
 <script src="react.production.min.js"></script>
 <script src="react-dom.production.min.js"></script>
 <script src="htm.umd.js"></script>
+<script src="jspdf.umd.min.js"></script>
 <script>
 const {useState,useEffect,useContext,createContext}=React, html=htm.bind(React.createElement);
 
+const FULL_VERSION=true; /* true = everything unlocked; false = demo with locks */
 /* LICENSE: temporary test code. Later replace the body with a Supabase check, e.g.
    const {data}=await supabase.rpc('verify_license',{p_code:code}); return data===true;
    A check inside the browser can be bypassed, so use the server before selling. */
@@ -89,17 +91,18 @@ function Stock({data,set,say,lock}){const {unlocked}=useContext(License);const [
   ${field('buy','Kharidari ki qeemat'+per,1)}${field('sell','Bechne ki qeemat'+per,1)}${field('stock','Stock kitna hai ('+UNITS[f.unit]+')',1)}
   <button className="g w-full" onClick=${done}>Mehfooz Karein</button><//>`}`}
 
-function Today({data,show}){const t=data.bills.filter(b=>new Date(b.id).toDateString()===new Date().toDateString());
+function Today({data,show,rep}){const t=data.bills.filter(b=>new Date(b.id).toDateString()===new Date().toDateString());
  const sum=k=>t.reduce((s,b)=>s+b[k],0);
  return html`${[['Aaj Ki Bikri',rs(sum('total'))],['Aaj Ka Munafa',rs(sum('profit'))],['Total Bills',t.length]].map(([a,b])=>html`<div key=${a} className="g rounded-2xl p-4">${a}<div className="text-4xl font-extrabold">${b}</div></div>`)}
  ${!t.length&&html`<p className="card">Aaj abhi koi bill nahi bana.</p>`}
- ${[...t].reverse().map(b=>html`<button key=${b.id} className="w w-full flex justify-between items-center" onClick=${()=>show(b)}><span>Bill #${b.no}, ${new Date(b.id).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</span><span>${rs(b.total)}</span></button>`)}`}
+ ${[...t].reverse().map(b=>html`<button key=${b.id} className="w w-full flex justify-between items-center" onClick=${()=>show(b)}><span>Bill #${b.no}, ${new Date(b.id).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</span><span>${rs(b.total)}</span></button>`)}
+ <button className="g w-full" onClick=${rep}>Hisaab ki PDF Banayein</button>`}
 
-function Shop({data,set,say,lock,ask}){const {unlocked}=useContext(License);
- const backup=()=>{if(!unlocked)return lock();const a=document.createElement('a');
-  a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
-  a.download='dukaanlite-record-'+new Date().toISOString().slice(0,10)+'.json';a.click();
-  say('Aapka sara data aik file mein save ho gaya hai. Ise sambhal kar rakhein.')};
+function Shop({data,set,say,lock,ask,rep,lb,mark}){const {unlocked}=useContext(License);
+ const mk=()=>new File([JSON.stringify(data)],'dukaanlite-record-'+new Date().toISOString().slice(0,10)+'.json',{type:'application/json'});
+ const backup=async()=>{if(!unlocked)return lock();try{await saveOut(mk().name,'application/json',{text:JSON.stringify(data)});mark();say('Aapka sara data aik file mein save ho gaya hai. Ise sambhal kar rakhein.')}catch(e){say('Record save nahi ho saka. Dobara koshish karein.')}};
+ const send=async()=>{if(!unlocked)return lock();try{await navigator.share({files:[mk()],title:'DukaanLite Record'});mark()}catch(e){}};
+ const canShare=!!(navigator.canShare&&navigator.canShare({files:[mk()]}));
  const restore=async e=>{const file=e.target.files[0];e.target.value='';if(!file)return;
   try{const d=JSON.parse(await file.text());if(!Array.isArray(d.items)||!Array.isArray(d.bills)||!d.shop)throw 0;
    ask('Maujooda record ki jagah purana record aa jayega. Theek hai?',()=>set(d))}catch(x){say('Yeh file DukaanLite ka record nahi hai.')}};
@@ -108,26 +111,60 @@ function Shop({data,set,say,lock,ask}){const {unlocked}=useContext(License);
  <button className="g w-full" onClick=${backup}>Apna Record Save Karein ${!unlocked&&'🔒'}</button>
  ${unlocked?html`<label className="w rounded-xl p-3 block text-center font-bold">Purana Record Kholein<input type="file" accept=".json" className="sr-only" onChange=${restore}/></label>`
   :html`<button className="w w-full" onClick=${lock}>Purana Record Kholein 🔒</button>`}
+ ${canShare&&html`<button className="w w-full" onClick=${send}>Record WhatsApp / Drive par Bhejein ${!unlocked&&'🔒'}</button>`}
+ <button className="g w-full" onClick=${rep}>Hisaab ki PDF Banayein</button>
+ <p className="card">Aakhri record save: ${lb?new Date(lb).toLocaleDateString():'abhi tak nahi'}</p>
  <${CodeBox}/>
  <button className="w w-full" onClick=${()=>ask('Sab cheezein aur bills mit kar sample data aa jayega. Theek hai?',()=>set(sample()))}>Demo Dobara Shuru Karein</button>`}
 
+/* Saves a file: native Android app -> share sheet (Drive/WhatsApp/Files); browser -> normal download */
+async function saveOut(name,mime,parts){
+ const C=window.Capacitor,P=C&&C.isNativePlatform&&C.isNativePlatform()?C.Plugins:null;
+ if(P&&P.Filesystem&&P.Share){const o=parts.doc?{data:parts.doc.output('datauristring').split(',')[1]}:{data:parts.text,encoding:'utf8'};
+  const r=await P.Filesystem.writeFile({path:name,directory:'CACHE',...o});await P.Share.share({title:name,url:r.uri});return}
+ const a=document.createElement('a');a.href=URL.createObjectURL(parts.doc?parts.doc.output('blob'):new Blob([parts.text],{type:mime}));a.download=name;a.click()}
+function makePdf(d){const doc=new window.jspdf.jsPDF();let y=16;
+ const nl=n=>{y+=n;if(y>282){doc.addPage();y=16}};
+ const h=(t,sz)=>{doc.setFont('helvetica','bold');doc.setFontSize(sz||14);doc.text(String(t),14,y);nl(sz?9:8)};
+ const r=(a,b)=>{doc.setFont('helvetica','normal');doc.setFontSize(11);doc.text(String(a),14,y);doc.text(String(b),196,y,{align:'right'});nl(6)};
+ const day=t=>new Date(t).toDateString(),td=d.bills.filter(b=>day(b.id)===day(Date.now())),sum=(a,k)=>a.reduce((x,b)=>x+b[k],0);
+ h(d.shop.name,20);r(d.shop.phone,new Date().toLocaleDateString());nl(2);
+ h('Aaj Ka Hisaab');r('Aaj Ki Bikri',rs(sum(td,'total')));r('Aaj Ka Munafa',rs(sum(td,'profit')));r('Total Bills',td.length);nl(3);
+ h('Sab Bills ('+d.bills.length+')');[...d.bills].reverse().forEach(b=>r('#'+b.no+'  '+new Date(b.id).toLocaleDateString(),rs(b.total)));nl(3);
+ h('Mera Maal');d.items.forEach(i=>r(i.name+' ('+rs(i.sell)+')',qtyText(i.stock,i.unit)));return doc}
+const savePdf=d=>saveOut('DukaanLite-hisaab-'+new Date().toISOString().slice(0,10)+'.pdf','application/pdf',{doc:makePdf(d)});
+function Report({data,close,say}){const day=t=>new Date(t).toDateString(),td=data.bills.filter(b=>day(b.id)===day(Date.now())),sum=(a,k)=>a.reduce((x,b)=>x+b[k],0);
+ const row=(a,b)=>html`<div className="flex justify-between border-b py-1 gap-2"><span>${a}</span><span>${b}</span></div>`;
+ return html`<div className="printarea fixed inset-0 z-30 bg-white overflow-auto p-4 space-y-3">
+ <div className="noprint flex gap-2"><button className="g flex-1" onClick=${()=>savePdf(data).catch(()=>say('PDF nahi ban saki. Dobara koshish karein.'))}>PDF Banayein</button><button className="w flex-1" onClick=${close}>Band Karein</button></div>
+ <p className="noprint">"PDF Banayein" dabayein, phir WhatsApp ya Drive chunein.</p>
+ <h1 className="text-2xl font-extrabold">${data.shop.name}</h1><p>${data.shop.phone} · ${new Date().toLocaleDateString()}</p>
+ <h2 className="font-bold text-xl">Aaj Ka Hisaab</h2>${row('Aaj Ki Bikri',rs(sum(td,'total')))}${row('Aaj Ka Munafa',rs(sum(td,'profit')))}${row('Total Bills',td.length)}
+ <h2 className="font-bold text-xl">Sab Bills (${data.bills.length})</h2>${[...data.bills].reverse().map(b=>row('#'+b.no+' · '+new Date(b.id).toLocaleDateString(),rs(b.total)))}
+ <h2 className="font-bold text-xl">Mera Maal</h2>${data.items.map(i=>row(i.name+' ('+rs(i.sell)+')',qtyText(i.stock,i.unit)))}</div>`}
 const TABS=[['🧾','Bill Banayein',Bill],['📦','Mera Maal',Stock],['📊','Aaj Ka Hisaab',Today],['🏪','Dukaan & Code',Shop]];
 function App(){
  const [data,set]=useState(()=>load('dukaan-data',null)||sample());
- const [unlocked,setU]=useState(()=>load('dukaan-unlocked',false));
+ const [unlocked,setU]=useState(()=>FULL_VERSION||load('dukaan-unlocked',false));
  const [tab,setTab]=useState(0),[pop,setPop]=useState(null),[ok,setOk]=useState(true);
+ const [lb,setLb]=useState(()=>load('dukaan-lastbackup',0));
+ const mark=()=>{const t=Date.now();setLb(t);save('dukaan-lastbackup',t)};
+ useEffect(()=>{try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}},[]);
+ const stale=unlocked&&data.bills.length>0&&Date.now()-lb>7*864e5;
  useEffect(()=>setOk(save('dukaan-data',data)),[data]);
  const unlock=async c=>{const r=await verifyLicense(c);if(r){setU(true);save('dukaan-unlocked',true)}return r};
  const close=()=>setPop(null), say=msg=>setPop({msg}), lock=()=>setPop({lock:true}),
-  ask=(msg,yes)=>setPop({msg,yes}), show=bill=>setPop({bill});
+  ask=(msg,yes)=>setPop({msg,yes}), show=bill=>setPop({bill}), rep=()=>setPop({report:true});
  const b=pop&&pop.bill;
  return html`<${License.Provider} value=${{unlocked,unlock}}>
  <header className="g p-4 text-2xl font-extrabold">${data.shop.name}<span className="block text-base font-normal">DukaanLite${unlocked?'':' (Demo)'}</span></header>
  ${!ok&&html`<p className="bg-red-700 text-white p-3">Record save nahi ho raha. Phone mein jagah check karein aur private tab band karein.</p>`}
- <main className="max-w-2xl mx-auto p-3 pb-32 space-y-3">${TABS.map(([,n,C],i)=>html`<div key=${n} className=${i===tab?'space-y-3':'hidden'}><${C} ...${{data,set,say,lock,ask,show}}/></div>`)}</main>
+ ${stale&&html`<button className="w-full bg-amber-300 p-3 text-left font-bold" style=${{borderRadius:0}} onClick=${()=>setTab(3)}>⚠ Apna record abhi save nahi kiya. Yahan dabayein.</button>`}
+ <main className="max-w-2xl mx-auto p-3 pb-32 space-y-3">${TABS.map(([,n,C],i)=>html`<div key=${n} className=${i===tab?'space-y-3':'hidden'}><${C} ...${{data,set,say,lock,ask,show,rep,lb,mark}}/></div>`)}</main>
  <nav className="fixed bottom-0 inset-x-0 z-20 bg-white border-t-2 grid grid-cols-4 gap-1 p-1" style=${{paddingBottom:'env(safe-area-inset-bottom)'}}>
   ${TABS.map(([icon,n],i)=>html`<button key=${n} className=${'text-sm leading-tight py-2 '+(i===tab?'g':'')} onClick=${()=>setTab(i)}><span className="text-2xl block">${icon}</span>${n}</button>`)}</nav>
- ${pop&&html`<${Modal} close=${close}>
+ ${pop&&pop.report&&html`<${Report} data=${data} close=${close} say=${say}/>`}
+ ${pop&&!pop.report&&html`<${Modal} close=${close}>
   ${pop.lock&&html`<p className="font-bold">Yeh hissa abhi Demo mein band hai. Poora istemal shuru karne ke liye admin se rabta karein.</p><${CodeBox}/>`}
   ${pop.msg&&html`<p className="font-bold">${pop.msg}</p>`}
   ${pop.yes&&html`<button className="g w-full" onClick=${()=>{pop.yes();close()}}>Haan</button>`}
@@ -136,4 +173,5 @@ function App(){
    ${b.discount>0&&html`<p>Riayat: ${rs(b.discount)}</p>`}<p className="text-3xl font-extrabold">Total: ${rs(b.total)}</p><p className="text-center">${data.shop.note}</p>`}
  <//>`}<//>`}
 ReactDOM.createRoot(document.getElementById('root')).render(html`<${App}/>`);
+if('serviceWorker' in navigator&&!(window.Capacitor&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform()))addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 </script></body></html>
